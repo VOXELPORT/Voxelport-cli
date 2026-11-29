@@ -9,7 +9,7 @@ use std::time::Duration;
 use voxelport_core::account::{system_clock, AccountOptions, AppAccount, OpenExternal, DEFAULT_SIGN_IN_TIMEOUT};
 use voxelport_core::gate::{gate_for, record_install, Banner, Gate, InstallRecord};
 use voxelport_core::identity::load_or_create_token;
-use voxelport_core::regions::{self, http_get_ok, measure_region, pick_region, Region, REGIONS};
+use voxelport_core::regions::the_region;
 use voxelport_core::secrets;
 
 use crate::public::Route;
@@ -133,16 +133,12 @@ pub fn deliver(port: u16, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The relay to use: the fastest region, or the one that owns the person's custom address (it only exists there).
-pub async fn route(address_region: String) -> Route {
-    let region: &'static Region = tokio::task::spawn_blocking(move || {
-        pick_region("auto", &address_region, REGIONS, &|r| measure_region(r, 3, &|u| http_get_ok(u, Duration::from_secs(4)))).region
-    })
-    .await
-    .unwrap_or(&regions::REGIONS[0]);
+/// The relay to use: India always.
+pub async fn route(_address_region: String) -> Route {
+    let region = the_region();
     let urls = match dev_override("VOXELPORT_RELAY_URL") {
         Some(local) => vec![local],
         None => region.relay_urls.iter().map(|u| u.to_string()).collect(),
     };
-    Route { urls, host: region.public_host.to_string(), region: region.id.to_string() }
+    Route { urls, host: region.host.to_string(), region: region.id.to_string() }
 }

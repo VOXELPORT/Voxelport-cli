@@ -224,10 +224,10 @@ mod tests {
     fn the_choice_is_saved_without_losing_other_preferences() {
         let data = tempfile::tempdir().unwrap();
         assert_eq!(saved(data.path()), (false, None));
-        std::fs::write(data.path().join("preferences.json"), r#"{"region":"eu"}"#).unwrap();
+        std::fs::write(data.path().join("preferences.json"), r#"{"region":"in"}"#).unwrap();
         save(data.path(), true, Some("abc")).unwrap();
         assert_eq!(saved(data.path()), (true, Some("abc".into())));
-        assert!(std::fs::read_to_string(data.path().join("preferences.json")).unwrap().contains("\"region\":\"eu\""));
+        assert!(std::fs::read_to_string(data.path().join("preferences.json")).unwrap().contains("\"region\":\"in\""));
         save(data.path(), true, None).unwrap();
         assert_eq!(saved(data.path()).0, false, "on needs a server");
     }

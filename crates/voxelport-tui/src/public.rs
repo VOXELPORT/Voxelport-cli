@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
-use voxelport_core::regions;
 use voxelport_core::tunnel::{StartParams, Tunnel, TunnelEvent};
 
 const ADDRESS_FILE: &str = "custom-address.json";
@@ -20,8 +19,8 @@ pub struct CustomAddress {
 pub fn load_address(data: &Path) -> CustomAddress {
     let saved: Value = std::fs::read_to_string(data.join(ADDRESS_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let (Some(name), Some(address)) = (saved["name"].as_str().filter(|n| !n.is_empty()), saved["address"].as_str()) else { return CustomAddress::default() };
-    let region = saved["region"].as_str().filter(|r| regions::is_region(r)).unwrap_or("in");
-    CustomAddress { name: name.into(), address: address.into(), region: region.into() }
+    let region = "in";
+    CustomAddress { name: name.into(), address: address.into(), region: "in".into() }
 }
 
 fn save_address(data: &Path, a: &CustomAddress) -> std::io::Result<()> {
@@ -168,32 +167,34 @@ impl Public {
 mod tests {
     use super::*;
 
-    fn on_region(data: &Path, region: &str) -> Public {
+    fn india(data: &Path) -> Public {
         let mut p = Public::new(data);
-        p.route = Route { urls: Vec::new(), host: format!("play-{region}.example"), region: region.into() };
+        p.route = Route { urls: Vec::new(), host: "play.voxelport.in".into(), region: "in".into() };
         p.handle(Some(TunnelEvent::Assigned { port: 26001, bedrock_port: Some(26002) }));
         p
     }
 
     #[test]
-    fn a_custom_address_is_saved_and_used_only_on_its_own_region() {
+    fn a_custom_address_is_saved_and_used() {
         let data = tempfile::tempdir().unwrap();
-        let mut india = on_region(data.path(), "in");
-        assert_eq!(india.address().as_deref(), Some("play-in.example:26001"));
-        india.handle(Some(TunnelEvent::Name { name: "traz".into(), address: "traz.voxelport.in".into() }));
-        assert_eq!(india.address().as_deref(), Some("traz.voxelport.in"));
+        let mut p = Public::new(data.path());
+        // Only India exists, so any claimed address always belongs to the route region.
+        p.route = Route { urls: Vec::new(), host: "play.voxelport.in".into(), region: "in".into() };
+        p.handle(Some(TunnelEvent::Assigned { port: 26001, bedrock_port: Some(26002) }));
+        p.handle(Some(TunnelEvent::Name { name: "traz".into(), address: "traz.voxelport.in".into() }));
+        assert_eq!(p.address().as_deref(), Some("traz.voxelport.in"));
         assert_eq!(load_address(data.path()), CustomAddress { name: "traz".into(), address: "traz.voxelport.in".into(), region: "in".into() });
-        assert_eq!(on_region(data.path(), "eu").address().as_deref(), Some("play-eu.example:26001"), "players could not reach it there");
-        india.handle(Some(TunnelEvent::Name { name: String::new(), address: String::new() }));
+        // Release removes it.
+        p.handle(Some(TunnelEvent::Name { name: String::new(), address: String::new() }));
         assert_eq!(load_address(data.path()), CustomAddress::default());
     }
 
     #[test]
     fn the_bedrock_port_is_shown_and_reported() {
         let data = tempfile::tempdir().unwrap();
-        let mut p = on_region(data.path(), "in");
-        assert_eq!(p.bedrock_address().as_deref(), Some("play-in.example  port 26002"));
-        assert_eq!(p.handle(Some(TunnelEvent::Assigned { port: 26001, bedrock_port: Some(26003) })), Some(Signal::Bedrock { host: "play-in.example".into(), port: 26003 }));
+        let mut p = india(data.path());
+        assert_eq!(p.bedrock_address().as_deref(), Some("play.voxelport.in  port 26002"));
+        assert_eq!(p.handle(Some(TunnelEvent::Assigned { port: 26001, bedrock_port: Some(26003) })), Some(Signal::Bedrock { host: "play.voxelport.in".into(), port: 26003 }));
         assert_eq!(p.handle(Some(TunnelEvent::Stopped)), Some(Signal::Closed));
         assert_eq!(p.address(), None);
     }

@@ -1,6 +1,8 @@
-# VoxelPort
+# VoxelPort CLI
 
-Create, run and share a Minecraft server from a terminal, on Linux or Windows. Friends join without port forwarding.
+Create, run and share a Minecraft server from a terminal, on Linux or Windows.
+
+**India only — one relay, one region.**
 
 Linux (x86-64, ARM64):
 
