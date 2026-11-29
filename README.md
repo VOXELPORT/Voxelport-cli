@@ -28,4 +28,3 @@ Then type `vp`. How to use it: https://voxelport.in/terminal
 Linux releases are static (`--target x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`). Publish a folder holding
 the three builds with `bash tools/publish-cli.sh <folder>`.
 
-The relay is in https://github.com/VOXELPORT/relay.
