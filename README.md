@@ -1,20 +1,45 @@
+<div align="center">
+
+<img src="https://voxelport.in/logo.png" width="100" alt="VoxelPort" />
+
 # VoxelPort CLI
 
-Create, run and share a Minecraft server from a terminal, on Linux or Windows.
+**Create, run and share a Minecraft server from a terminal.**
 
-**India only — one relay, one region.**
+[![Website](https://img.shields.io/badge/Website-voxelport.in-5FAE3B?style=flat-square)](https://voxelport.in)
+[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square)](https://discord.gg/JAUfmey2fP)
+[![License: MIT](https://img.shields.io/badge/License-MIT-5FAE3B?style=flat-square)](https://github.com/VOXELPORT/Voxelport-cli/blob/main/LICENSE)
+
+<a href="https://voxelport.in/terminal">How to use it</a> · <a href="https://voxelport.in/guides/terminal-app">Guide</a> · <a href="https://discord.gg/JAUfmey2fP">Discord</a>
+
+</div>
+
+A terminal app for **Linux** and **Windows**. Create, run and share a Minecraft server without leaving the terminal. It uses the same core as the desktop app: servers, backups, add-ons, accounts and the relay tunnel.
+
+> **India only for now: one relay, one region.**
+
+## Install
 
 Linux (x86-64, ARM64):
 
-    curl -fsSL https://cli.voxelport.in/install.sh | sh
+```bash
+curl -fsSL https://cli.voxelport.in/install.sh | sh
+```
 
 Windows (PowerShell):
 
-    irm https://cli.voxelport.in/install.ps1 | iex
+```powershell
+irm https://cli.voxelport.in/install.ps1 | iex
+```
 
-Then type `vp`. How to use it: https://voxelport.in/terminal
+Then type `vp`. How to use it: [voxelport.in/terminal](https://voxelport.in/terminal)
 
-## Layout
+## For developers
+
+```bash
+cargo test
+cargo build --release -p voxelport-tui
+```
 
 | Folder | What it is |
 |---|---|
@@ -22,11 +47,12 @@ Then type `vp`. How to use it: https://voxelport.in/terminal
 | `crates/voxelport-core` | servers, backups, add-ons, accounts, the relay tunnel |
 | `tools` | installers, the download site and publishing |
 
-## Build and test
+Linux releases are static (`--target x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`). Publish a folder holding the three builds with `bash tools/publish-cli.sh <folder>`.
 
-    cargo test
-    cargo build --release -p voxelport-tui
+Related: [VoxelPort-App](https://github.com/VOXELPORT/VoxelPort-App) · [voxelport-agent](https://github.com/VOXELPORT/voxelport-agent) · [relay](https://github.com/VOXELPORT/relay)
 
-Linux releases are static (`--target x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`). Publish a folder holding
-the three builds with `bash tools/publish-cli.sh <folder>`.
+---
 
+<div align="center">
+<sub>Not affiliated with Mojang or Microsoft. Minecraft is a trademark of Mojang AB.<br />Made by <a href="https://github.com/trazhub">trazhub</a> · <a href="https://voxelport.in">voxelport.in</a></sub>
+</div>
