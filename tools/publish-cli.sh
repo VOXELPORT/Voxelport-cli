@@ -12,14 +12,18 @@ FILES=(voxelport-tui.exe voxelport-tui-linux-x64 voxelport-tui-linux-arm64)
 
 for f in "${FILES[@]}"; do [ -s "$BUILDS/$f" ] || { echo "missing build: $f" >&2; exit 1; }; done
 (cd "$BUILDS" && sha256sum "${FILES[@]}" | sed 's/ \*/  /') > "$SITE/SHA256SUMS"
-trap 'rm -f -- "$SITE/SHA256SUMS"' EXIT
+# The version `vp update` and the app's update check compare against.
+grep -m1 '^version = ' "$(dirname "$0")/../crates/voxelport-tui/Cargo.toml" | cut -d'"' -f2 > "$SITE/version.txt"
+grep -Eq '^[0-9]+(\.[0-9]+){1,3}$' "$SITE/version.txt" || { echo "could not read the version" >&2; exit 1; }
+trap 'rm -f -- "$SITE/SHA256SUMS" "$SITE/version.txt"' EXIT
 
 # Uploaded under temporary names, then renamed, so nobody downloads half a file.
 for f in "${FILES[@]}"; do scp -i "$KEY" -q "$BUILDS/$f" "$HOST:$DIR/$f.new"; done
-for f in install.sh install.ps1 index.html SHA256SUMS; do
+for f in install.sh install.ps1 index.html SHA256SUMS version.txt; do
   tr -d '\r' < "$SITE/$f" | ssh -i "$KEY" "$HOST" "cat > $DIR/$f.new"
 done
-ssh -i "$KEY" "$HOST" "cd $DIR && for f in ${FILES[*]} install.sh install.ps1 index.html SHA256SUMS; do chmod 644 \$f.new && mv \$f.new \$f; done"
+# version.txt goes last, so an app never hears of a version whose files are not there yet.
+ssh -i "$KEY" "$HOST" "cd $DIR && for f in ${FILES[*]} install.sh install.ps1 index.html SHA256SUMS version.txt; do chmod 644 \$f.new && mv \$f.new \$f; done"
 
 for f in "${FILES[@]}"; do
   want="$(sha256sum "$BUILDS/$f" | cut -d' ' -f1)"

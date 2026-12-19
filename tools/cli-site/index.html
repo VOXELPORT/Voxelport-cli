@@ -25,7 +25,10 @@
 <h2>Windows (PowerShell)</h2>
 <pre><code>irm https://cli.voxelport.in/install.ps1 | iex</code></pre>
 
-<p>Then start it by typing <code>vp</code> (or <code>voxelport-tui</code>). Run the same command again to update.</p>
+<p>Then start it by typing <code>vp</code> (or <code>voxelport-tui</code>).</p>
+
+<h2>Updating</h2>
+<p>Run <code>vp update</code>. Or, in the app, when the top bar says a new version is out, press <code>u</code>. Either way the download is checked against its SHA-256 checksum first. The new version is used the next time VoxelPort starts. Versions before 0.4.0 update by running the install command again.</p>
 
 <h2>Keys</h2>
 <table>
@@ -34,7 +37,8 @@
 <tr><td><code>Enter</code></td><td>type a console command</td></tr>
 <tr><td><code>d</code></td><td>sign in with Discord (needed to make a server public)</td></tr>
 <tr><td><code>p</code></td><td>make public, or private again</td></tr>
-<tr><td><code>o</code></td><td>players, settings, backups, plugins and mods, files, custom address, Bedrock, memory</td></tr>
+<tr><td><code>o</code></td><td>players, settings, backups, auto-sleep, plugins and mods, files, custom address, Bedrock, memory</td></tr>
+<tr><td><code>u</code></td><td>install an update, when the top bar says one is out</td></tr>
 <tr><td><code>x</code></td><td>delete a server</td></tr>
 <tr><td><code>q</code></td><td>quit, once the server is stopped</td></tr>
 </table>
@@ -45,9 +49,13 @@
 <h2>Web control (Supporter+)</h2>
 <p>Start, stop, restart, kick and read the console from your phone, and invite friends to do the same. In the app press <code>o</code>, choose Web control and turn it on. Then open <a href="https://web.voxelport.in">web.voxelport.in</a>, sign in with the same Discord and tick "Let friends control this server" on that server's card. Nobody can type commands or see your files there.</p>
 
+<h2>Auto-sleep and backups</h2>
+<p><b>Auto-sleep:</b> a public server nobody is playing on stops by itself after a while (20 minutes unless you change it), and its address stays. When someone joins, the relay wakes it: they see a short message and join again a moment later. It only sleeps while the server is public.</p>
+<p><b>Automatic backups:</b> every 30 minutes while someone plays, and once when the server stops. The newest 5 are kept. Backups made while the server runs save the world first, so they are complete. Change both under <code>o</code>, and restore a backup from the same page.</p>
+
 <h2>Good to know</h2>
 <p>On Linux the app and your server keep running when you close the terminal or lose the connection: press <code>Ctrl+D</code> to leave, and type <code>vp</code> to come back. To end it, stop the server and press <code>q</code>. It does not restart by itself after a reboot. On Windows, keep the window open.</p>
-<p>This is a beta. Automatic backups, voice chat, auto-sleep, the public server list and modpacks are not in the terminal app yet.</p>
+<p>This is a beta. Voice chat, the public server list and modpacks are not in the terminal app yet. For a plain black-and-white screen, set <code>NO_COLOR=1</code>.</p>
 <p><a href="https://voxelport.in">voxelport.in</a> · <a href="https://discord.gg/JAUfmey2fP">Discord</a> · <a href="/SHA256SUMS">checksums</a></p>
 </body>
 </html>

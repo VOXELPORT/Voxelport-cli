@@ -72,6 +72,8 @@ pub enum Action {
     SetRam { id: String, ram_mb: u32 },
     Options(String),
     Delete(String),
+    /// Download the newer version of this app.
+    Update,
     Quit,
 }
 
@@ -115,6 +117,10 @@ pub struct App {
     pub online_since: Option<std::time::Instant>,
     /// A backup is being made right now.
     pub backing_up: bool,
+    /// A newer version of this app that can be installed with u.
+    pub update: Option<String>,
+    /// The update is downloading.
+    pub updating: bool,
     /// s was pressed once on a running server; a second s stops it.
     stop_asked: bool,
     /// q was pressed once while a server sleeps; a second q quits.
@@ -146,6 +152,8 @@ impl App {
             online_names: Vec::new(),
             online_since: None,
             backing_up: false,
+            update: None,
+            updating: false,
             stop_asked: false,
             quit_asked: false,
         }
@@ -261,6 +269,13 @@ impl App {
             Key::Char('p') if !self.allowed => self.message = "Join the VoxelPort Discord first: press d to continue with Discord.".into(),
             Key::Char('p') => return Some(Action::GoPublic),
             Key::Char('d') => return Some(Action::SignIn),
+            Key::Char('u') if self.updating => self.message = "Downloading the update…".into(),
+            Key::Char('u') if self.update.is_some() => {
+                self.updating = true;
+                self.message = "Downloading the update…".into();
+                return Some(Action::Update);
+            }
+            Key::Char('u') => self.message = "You have the newest version. To check again any time, run:  vp update".into(),
             Key::Char('n') => self.wizard = Some(Wizard::start()),
             Key::Char('o') => return self.servers.get(self.selected).map(|s| Action::Options(s.id.clone())),
             Key::Char('x') => return self.servers.get(self.selected).map(|s| Action::Delete(s.id.clone())),
@@ -589,6 +604,16 @@ mod tests {
         assert!(a.input.is_none() && a.message.contains("asleep"), "{}", a.message);
         assert_eq!(a.key(Key::Char('s')), Some(Action::Start("a".into())));
         assert_eq!(a.key(Key::Char('p')), Some(Action::GoPrivate), "going private is always possible");
+    }
+
+    #[test]
+    fn u_installs_an_update_only_when_there_is_one_and_only_once() {
+        let mut a = app();
+        assert_eq!(a.key(Key::Char('u')), None);
+        assert!(a.message.contains("newest"), "{}", a.message);
+        a.update = Some("0.5.0".into());
+        assert_eq!(a.key(Key::Char('u')), Some(Action::Update));
+        assert_eq!(a.key(Key::Char('u')), None, "already downloading");
     }
 
     #[test]

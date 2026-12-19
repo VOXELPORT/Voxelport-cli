@@ -11,6 +11,9 @@ voxelport-core = { path = "../voxelport-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 ratatui = "0.29"
+# Self-update from cli.voxelport.in: the same HTTP client and hash the core already uses.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+sha2 = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

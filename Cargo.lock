@@ -1555,8 +1555,10 @@ dependencies = [
  "libc",
  "ratatui",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
+ "ureq",
  "voxelport-core",
 ]
 

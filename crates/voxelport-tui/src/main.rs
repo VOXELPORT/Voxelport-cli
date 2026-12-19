@@ -13,6 +13,7 @@ mod run;
 mod setup;
 mod theme;
 mod ui;
+mod update;
 mod web;
 mod wizard;
 
@@ -25,7 +26,8 @@ use crate::app::{App, Server};
 
 const USAGE: &str = "usage: voxelport-tui [--data <folder>]                              open the app
        voxelport-tui [--data <folder>] --foreground                 Linux: stop everything when the terminal closes
-       voxelport-tui [--data <folder>] add <server folder> [name]   add a server you already have";
+       voxelport-tui [--data <folder>] add <server folder> [name]   add a server you already have
+       voxelport-tui update                                         update to the newest version";
 
 /// Its own folder, not the window app's, until the two can safely share one.
 fn default_data_dir() -> Option<PathBuf> {
@@ -86,8 +88,22 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
         }
+        Some("update") if args.len() == 1 => {
+            println!("Checking {} for a newer version…", update::SITE);
+            return match update::command() {
+                Ok(said) => {
+                    println!("{said}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         _ => {}
     }
+    update::clean_up();
     let mut data = None;
     if args.first().map(String::as_str) == Some("--data") && args.len() >= 2 {
         data = Some(PathBuf::from(args.remove(1)));

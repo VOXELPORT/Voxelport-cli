@@ -72,7 +72,14 @@ enum Note {
     Backed(String, &'static str, Result<String, String>),
     /// How many players the running server reported, for auto-sleep (None: it did not answer).
     Counted(String, Option<u64>),
+    /// cli.voxelport.in has a newer version.
+    UpdateAvailable(String),
+    /// The update was installed (where) or failed (why).
+    Updated(Result<PathBuf, String>),
 }
+
+/// How often the app asks cli.voxelport.in whether a newer version is out.
+const UPDATE_CHECK: Duration = Duration::from_secs(6 * 60 * 60);
 
 fn now_ms() -> i64 {
     (voxelport_core::account::system_clock())()
@@ -213,6 +220,18 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                 break;
             }
             tokio::time::sleep(RECHECK).await;
+        }
+    });
+    // Look for a newer version now and then; the header shows it and u installs it.
+    let update_tx = notes_tx.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Ok(Ok(latest)) = tokio::task::spawn_blocking(crate::update::latest).await {
+                if crate::update::is_newer(&latest, crate::update::current()) && update_tx.send(Note::UpdateAvailable(latest)).is_err() {
+                    break;
+                }
+            }
+            tokio::time::sleep(UPDATE_CHECK).await;
         }
     });
     let mut public = Public::new(&data);
@@ -502,6 +521,22 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                             last_wake = now_ms();
                             begin(&mut app, &wake, &mut starting, &mut restarted_for, &data, &online.token, &notes_tx);
                         }
+                    }
+                }
+                Note::UpdateAvailable(version) => {
+                    if !app.updating {
+                        app.update = Some(version);
+                    }
+                }
+                Note::Updated(result) => {
+                    app.updating = false;
+                    match result {
+                        Ok(_) => {
+                            let version = app.update.take().unwrap_or_default();
+                            app.message = format!("Updated to {version}. It is used the next time VoxelPort starts: stop the server, press q, then run vp.");
+                            app.log(format!("[VoxelPort] Updated to {version}. Restart VoxelPort to use it."));
+                        }
+                        Err(e) => app.message = format!("The update did not install: {e}"),
                     }
                 }
                 Note::Counted(id, counted) => {
@@ -853,6 +888,12 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                         });
                     }
                     Some(Action::CancelSignIn) => online.account.cancel_sign_in(),
+                    Some(Action::Update) => {
+                        let tx = notes_tx.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let _ = tx.send(Note::Updated(crate::update::install()));
+                        });
+                    }
                     Some(Action::PasteSignIn { port, path }) => {
                         let tx = notes_tx.clone();
                         tokio::task::spawn_blocking(move || {

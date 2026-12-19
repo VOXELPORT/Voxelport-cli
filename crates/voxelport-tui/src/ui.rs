@@ -130,13 +130,22 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         Span::styled(" ▣ VoxelPort ", theme::accent_bold()),
         Span::styled(format!(" terminal {} beta", env!("CARGO_PKG_VERSION")), theme::dim()),
     ]);
-    let right = if app.account.is_empty() {
+    let mut right = if app.account.is_empty() {
         Line::from(vec![Span::styled("○ not signed in  ", theme::warn()), Span::styled(" d ", theme::keycap()), Span::styled(" Discord ", theme::dim())])
     } else if app.allowed {
         Line::styled(format!("● {} ", app.account), theme::accent())
     } else {
         Line::styled(format!("○ {} ", app.account), theme::warn())
     };
+    if let Some(version) = &app.update {
+        let mut spans = if app.updating {
+            vec![Span::styled(format!("⬆ downloading {version}…  "), theme::warn())]
+        } else {
+            vec![Span::styled(format!("⬆ {version} is out "), theme::warn().add_modifier(Modifier::BOLD)), Span::styled(" u ", theme::keycap()), Span::styled(" update   ", theme::dim())]
+        };
+        spans.extend(right.spans);
+        right = Line::from(spans);
+    }
     let width = right.width() as u16;
     let [l, r] = Layout::horizontal([Constraint::Min(1), Constraint::Length(width)]).areas(area);
     f.render_widget(Paragraph::new(left), l);
@@ -421,6 +430,15 @@ mod tests {
         app.account = "traz".into();
         app.allowed = true;
         assert!(screen(&app).contains("● traz"));
+    }
+
+    #[test]
+    fn the_header_offers_an_update_when_there_is_one() {
+        let mut app = App::new(Vec::new());
+        assert!(!screen(&app).contains("is out"));
+        app.update = Some("0.5.0".into());
+        let s = screen(&app);
+        assert!(s.contains("0.5.0 is out") && s.contains(" u "), "{s}");
     }
 
     #[test]
