@@ -72,27 +72,20 @@ fn hints(pairs: &[(&str, &str)]) -> Line<'static> {
     Line::from(spans)
 }
 
-pub fn draw(f: &mut Frame, app: &App) {
+pub fn draw(f: &mut Frame, app: &App, elapsed_secs: u64) {
     let [header, body, footer] = Layout::vertical([Constraint::Length(1), Constraint::Min(5), Constraint::Length(2)]).areas(f.area());
     draw_header(f, app, header);
 
-    let [list, right] = Layout::horizontal([Constraint::Length(24), Constraint::Min(20)]).areas(body);
-    let card_lines = card(app);
-    let [head, console, command] = Layout::vertical([Constraint::Length(card_lines.len() as u16 + 2), Constraint::Min(3), Constraint::Length(3)]).areas(right);
-
-    draw_servers(f, app, list);
-
-    let title = app.servers.get(app.selected).map_or("VoxelPort".to_string(), |s| s.name.clone());
-    f.render_widget(Paragraph::new(card_lines).block(block(&title).padding(Padding::horizontal(1))), head);
-
-    let shown = console.height.saturating_sub(2) as usize;
-    let lines: Vec<Line> = app.console.iter().skip(app.console.len().saturating_sub(shown)).map(|l| Line::styled(l.as_str(), theme::console_line(l))).collect();
-    f.render_widget(Paragraph::new(lines).block(block("Console").padding(Padding::horizontal(1))), console);
-
-    draw_command(f, app, command);
+    if app.servers.is_empty() && app.console.is_empty() {
+        draw_welcome(f, body, elapsed_secs);
+    } else {
+        draw_dashboard(f, app, body);
+    }
 
     let keys = if app.input.is_some() {
         hints(&[("enter", "send"), ("tab", "back to the keys")])
+    } else if app.servers.is_empty() {
+        hints(&[("n", "new server"), ("d", "Discord"), ("q", "quit")])
     } else {
         hints(&[("s", "start/stop"), ("p", "public"), ("o", "options"), ("n", "new"), ("enter", "command"), ("d", "Discord"), ("x", "delete"), ("q", "quit")])
     };
@@ -109,6 +102,43 @@ pub fn draw(f: &mut Frame, app: &App) {
     if let Some(url) = &app.sign_in_url {
         draw_sign_in(f, url, &app.pasted, &app.message);
     }
+}
+
+fn draw_welcome(f: &mut Frame, area: Rect, elapsed_secs: u64) {
+    let frame = block("Server library").padding(Padding::horizontal(1));
+    let inner = frame.inner(area);
+    f.render_widget(frame, area);
+    let copy = if inner.width >= 74 && inner.height >= 9 {
+        let [art, copy] = Layout::horizontal([Constraint::Length(26), Constraint::Min(1)]).areas(inner);
+        f.render_widget(Paragraph::new(include_str!("station.txt")).style(theme::accent()), art);
+        let signal = ["", ")", ") )", ") ) )"][(elapsed_secs % 4) as usize];
+        f.render_widget(Paragraph::new(signal).style(theme::info()), Rect::new(art.x + 21, art.y, 5, 1));
+        copy
+    } else {
+        inner
+    };
+    let lines = vec![
+        Line::styled("Press n to create your first server.", theme::title()),
+        Line::styled("Choose Paper, Fabric or Vanilla.", theme::text()),
+        Line::default(),
+        Line::styled("Already have a server folder?", theme::text()),
+        Line::styled("From your shell, run", theme::dim()),
+        Line::styled("voxelport-tui add <folder>", theme::info()),
+    ];
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), copy);
+}
+
+fn draw_dashboard(f: &mut Frame, app: &App, body: Rect) {
+    let [list, right] = Layout::horizontal([Constraint::Length(24), Constraint::Min(20)]).areas(body);
+    let card_lines = card(app);
+    let [head, console, command] = Layout::vertical([Constraint::Length(card_lines.len() as u16 + 2), Constraint::Min(3), Constraint::Length(3)]).areas(right);
+    draw_servers(f, app, list);
+    let title = app.servers.get(app.selected).map_or("VoxelPort".to_string(), |s| s.name.clone());
+    f.render_widget(Paragraph::new(card_lines).block(block(&title).padding(Padding::horizontal(1))), head);
+    let shown = console.height.saturating_sub(2) as usize;
+    let lines: Vec<Line> = app.console.iter().skip(app.console.len().saturating_sub(shown)).map(|l| Line::styled(l.as_str(), theme::console_line(l))).collect();
+    f.render_widget(Paragraph::new(lines).block(block("Console").padding(Padding::horizontal(1))), console);
+    draw_command(f, app, command);
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
@@ -331,7 +361,7 @@ mod tests {
 
     fn screen_sized(app: &App, w: u16, h: u16) -> String {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-        t.draw(|f| draw(f, app)).unwrap();
+        t.draw(|f| draw(f, app, 0)).unwrap();
         t.backend().buffer().content().chunks(w as usize).map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n").collect()
     }
 
@@ -404,7 +434,26 @@ mod tests {
 
     #[test]
     fn an_empty_list_says_how_to_make_a_server() {
-        assert!(screen(&App::new(Vec::new())).contains("Press n"));
+        let mut app = App::new(Vec::new());
+        for (w, h) in [(80, 20), (40, 12)] {
+            let view = screen_sized(&app, w, h);
+            assert!(view.contains("Press n") && view.contains("voxelport-tui add <folder>"));
+            assert!(!view.contains("start/stop"));
+        }
+        app.log("Install details".into());
+        assert!(screen(&app).contains("Install details"));
+    }
+
+    #[test]
+    fn station_signal_animates_only_when_the_art_fits() {
+        let app = App::new(Vec::new());
+        for (width, visible) in [(100, true), (40, false)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+            terminal.draw(|f| draw(f, &app, 0)).unwrap();
+            let first = terminal.backend().buffer().clone();
+            terminal.draw(|f| draw(f, &app, 3)).unwrap();
+            assert_eq!(terminal.backend().buffer() != &first, visible);
+        }
     }
 
     #[test]

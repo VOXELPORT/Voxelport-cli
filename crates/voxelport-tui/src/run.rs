@@ -260,8 +260,9 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
     }
     // init() also restores the terminal if the program panics.
     let mut terminal = ratatui::try_init().map_err(|e| format!("This needs an interactive terminal ({e})."))?;
+    let opened = Instant::now();
     let result = loop {
-        if let Err(e) = terminal.draw(|f| ui::draw(f, &app)) {
+        if let Err(e) = terminal.draw(|f| ui::draw(f, &app, opened.elapsed().as_secs())) {
             break Err(e.to_string());
         }
         // A server that is no longer running has nothing to be public, unless it sleeps and waits to be woken.
