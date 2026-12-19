@@ -18,6 +18,17 @@ A terminal app for **Linux** and **Windows**. Create, run and share a Minecraft 
 
 > **India only for now: one relay, one region.**
 
+## What it does
+
+- **Make a server** (Paper, Fabric or Vanilla) in a few keys. The right Java is downloaded for you.
+- **Make it public** with one key: friends join with plain Minecraft, no port forwarding. Java and Bedrock (Geyser).
+- **Auto-sleep:** an empty public server stops by itself and starts again when someone joins. The address stays.
+- **Automatic backups** while people play and when the server stops, made safely while it runs. Keep as many as you like and restore with one key.
+- **A live dashboard:** status, players online, uptime, the public address and a coloured console.
+- Players and whitelist, server settings, plugins and mods from Modrinth, a file editor, custom addresses and web control.
+
+Set `NO_COLOR=1` for a plain black-and-white screen.
+
 ## Install
 
 Linux (x86-64, ARM64):

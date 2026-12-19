@@ -2,6 +2,8 @@
 //! app does, with the same files, so what is saved means the same in both.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 use voxelport_core::tunnel::{StartParams, Tunnel, TunnelEvent};
@@ -19,7 +21,7 @@ pub struct CustomAddress {
 pub fn load_address(data: &Path) -> CustomAddress {
     let saved: Value = std::fs::read_to_string(data.join(ADDRESS_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let (Some(name), Some(address)) = (saved["name"].as_str().filter(|n| !n.is_empty()), saved["address"].as_str()) else { return CustomAddress::default() };
-    let region = "in";
+
     CustomAddress { name: name.into(), address: address.into(), region: "in".into() }
 }
 
@@ -35,6 +37,8 @@ pub enum Signal {
     Problem(String),
     /// The relay gave a Bedrock port: the running server may have to restart to advertise it.
     Bedrock { host: String, port: u16 },
+    /// A player tried to join while the server sleeps: start it.
+    Wake,
     Closed,
 }
 
@@ -65,6 +69,8 @@ pub struct Public {
     route: Route,
     port: Option<u16>,
     pub bedrock_port: Option<u16>,
+    /// The server behind this tunnel is asleep. Shared with the tunnel, which says so again after a reconnect.
+    asleep: Arc<AtomicBool>,
 }
 
 impl Public {
@@ -81,6 +87,7 @@ impl Public {
             udp_port: ports.udp,
             bedrock_port: if ports.separate_bedrock { ports.udp } else { None },
             client: Some(format!("terminal/{}", env!("CARGO_PKG_VERSION"))),
+            sleep_asleep_at_start: self.asleep.clone(),
             ..Default::default()
         });
         self.tunnel = Some(tunnel);
@@ -89,8 +96,41 @@ impl Public {
         (self.port, self.bedrock_port) = (None, None);
     }
 
+    /// The relay has given this server its address, so players can reach it (and could wake it).
+    pub fn connected(&self) -> bool {
+        self.port.is_some() && self.tunnel.as_ref().is_some_and(Tunnel::is_running)
+    }
+
+    /// Connected to a relay that says it can wake a sleeping server: only then may auto-sleep stop it.
+    pub fn can_wake(&self) -> bool {
+        self.connected() && self.tunnel.as_ref().is_some_and(Tunnel::relay_wakes)
+    }
+
+    /// The server is about to stop for auto-sleep: the relay keeps the address and asks the app to wake it when
+    /// someone joins, instead of dropping them.
+    pub fn sleep(&self) {
+        self.asleep.store(true, Ordering::SeqCst);
+        if let Some(t) = &self.tunnel {
+            t.mark_asleep();
+        }
+    }
+
+    /// The server is up again: players are bridged to it as usual.
+    pub fn wake(&self) {
+        if self.asleep.swap(false, Ordering::SeqCst) {
+            if let Some(t) = &self.tunnel {
+                t.mark_awake();
+            }
+        }
+    }
+
+    pub fn is_asleep(&self) -> bool {
+        self.asleep.load(Ordering::SeqCst)
+    }
+
     pub fn close(&mut self) {
         self.attempt += 1;
+        self.asleep.store(false, Ordering::SeqCst);
         if let Some(t) = &self.tunnel {
             t.stop();
         }
@@ -152,6 +192,7 @@ impl Public {
             Some(TunnelEvent::UdpError(e)) => Some(Signal::Problem(e)),
             Some(TunnelEvent::Log(line)) => Some(Signal::Say(line)),
             Some(TunnelEvent::Notice { message, .. }) => (!message.is_empty()).then_some(Signal::Say(message)),
+            Some(TunnelEvent::WakeRequested) => self.is_asleep().then_some(Signal::Wake),
             Some(TunnelEvent::Stopped) | None => {
                 self.events = None;
                 self.tunnel = None;
@@ -197,6 +238,21 @@ mod tests {
         assert_eq!(p.handle(Some(TunnelEvent::Assigned { port: 26001, bedrock_port: Some(26003) })), Some(Signal::Bedrock { host: "play.voxelport.in".into(), port: 26003 }));
         assert_eq!(p.handle(Some(TunnelEvent::Stopped)), Some(Signal::Closed));
         assert_eq!(p.address(), None);
+    }
+
+    #[test]
+    fn a_wake_request_counts_only_while_asleep() {
+        let data = tempfile::tempdir().unwrap();
+        let mut p = india(data.path());
+        assert_eq!(p.handle(Some(TunnelEvent::WakeRequested)), None, "an awake server needs no waking");
+        p.sleep();
+        assert!(p.is_asleep());
+        assert_eq!(p.handle(Some(TunnelEvent::WakeRequested)), Some(Signal::Wake));
+        p.wake();
+        assert!(!p.is_asleep());
+        p.sleep();
+        p.close();
+        assert!(!p.is_asleep(), "going private forgets the sleep");
     }
 
     #[test]

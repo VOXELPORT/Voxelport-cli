@@ -43,14 +43,18 @@ fn now_ms() -> i64 {
     (system_clock())()
 }
 
-pub fn backup(data: &Path, id: &str) -> Result<String, String> {
+
+/// Makes a backup (`reason`: manual, auto or stop), then keeps only as many automatic ones as the server's settings say.
+/// A running server must have saved and paused its saves first ([`crate::auto::live_backup`]).
+pub fn backup_as(data: &Path, id: &str, reason: &str) -> Result<String, String> {
     let s = Server::load(data, id)?;
     if !can_back_up(s.text("type")) {
         return Err("Backups of Bedrock servers are not in the terminal app yet.".into());
     }
     let dir = backup_dir(data, id);
-    let options = CreateOptions { backup_dir: &dir, server_dir: &s.dir, reason: "manual", info: s.info(), now_ms: now_ms(), worlds: None, level_names: None };
+    let options = CreateOptions { backup_dir: &dir, server_dir: &s.dir, reason, info: s.info(), now_ms: now_ms(), worlds: None, level_names: None };
     let made = backups::create_backup(&options, &|_| {}).map_err(|e| e.to_string())?;
+    backups::apply_retention(&dir, backups::backup_settings(&s.profile).keep as usize, backups::AUTO_BUDGET_BYTES);
     Ok(format!("Backed up to {}.", made.name))
 }
 
@@ -110,7 +114,7 @@ mod tests {
         std::fs::write(world.join("level.dat"), "before").unwrap();
         let p = profiles::create(data.path(), &serde_json::json!({ "name": "a", "type": "paper", "version": "26.3", "serverDir": server.path().to_string_lossy(), "port": 25565, "minRamMb": 1024, "maxRamMb": 2048 })).unwrap();
         let id = p["id"].as_str().unwrap();
-        backup(data.path(), id).unwrap();
+        backup_as(data.path(), id, "manual").unwrap();
         let name = backups::list_backups(&backup_dir(data.path(), id))[0].name.clone();
         std::fs::write(world.join("level.dat"), "after").unwrap();
         restore(data.path(), id, &name).unwrap();

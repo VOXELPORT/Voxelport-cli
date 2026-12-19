@@ -29,12 +29,20 @@ fn callback(start: &str, pasted: &str) -> Result<(u16, String), &'static str> {
     Ok((port, path.to_string()))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Server {
     pub id: String,
     pub name: String,
     pub kind: String,
     pub ram_mb: u32,
+    /// The Minecraft version, empty when not known (a folder that was added).
+    pub version: String,
+    /// Minutes empty before it sleeps, when auto-sleep is on.
+    pub sleep_min: Option<i64>,
+    /// Minutes between automatic backups, when they are on.
+    pub backup_min: Option<i64>,
+    /// When its newest backup was made.
+    pub last_backup_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,13 +107,48 @@ pub struct App {
     pub link: Option<String>,
     /// The app is kept running in the background, so Ctrl+D leaves it.
     pub detachable: bool,
+    /// The server that auto-sleep stopped. Its address stays up, and it starts again when someone joins.
+    pub asleep: Option<String>,
+    /// Who is playing on the running server.
+    pub online_names: Vec<String>,
+    /// When the running server came online.
+    pub online_since: Option<std::time::Instant>,
+    /// A backup is being made right now.
+    pub backing_up: bool,
     /// s was pressed once on a running server; a second s stops it.
     stop_asked: bool,
+    /// q was pressed once while a server sleeps; a second q quits.
+    quit_asked: bool,
 }
 
 impl App {
     pub fn new(servers: Vec<Server>) -> Self {
-        Self { servers, selected: 0, running: None, status: "stopped".into(), players: 0, console: VecDeque::new(), input: None, message: String::new(), allowed: false, account: String::new(), public: None, bedrock: None, sign_in_url: None, pasted: String::new(), wizard: None, menu: None, link: None, detachable: false, stop_asked: false }
+        Self {
+            servers,
+            selected: 0,
+            running: None,
+            status: "stopped".into(),
+            players: 0,
+            console: VecDeque::new(),
+            input: None,
+            message: String::new(),
+            allowed: false,
+            account: String::new(),
+            public: None,
+            bedrock: None,
+            sign_in_url: None,
+            pasted: String::new(),
+            wizard: None,
+            menu: None,
+            link: None,
+            detachable: false,
+            asleep: None,
+            online_names: Vec::new(),
+            online_since: None,
+            backing_up: false,
+            stop_asked: false,
+            quit_asked: false,
+        }
     }
 
     /// Control characters are dropped, so nothing a server (or a player in chat) prints can drive the terminal.
@@ -131,8 +174,9 @@ impl App {
 
     pub fn key(&mut self, key: Key) -> Option<Action> {
         self.message.clear();
-        // Only the very next key can confirm a stop.
+        // Only the very next key can confirm a stop, or quitting while a server sleeps.
         let confirming = std::mem::take(&mut self.stop_asked);
+        let quitting = std::mem::take(&mut self.quit_asked);
         if self.link.is_some() {
             if matches!(key, Key::Esc | Key::Enter) {
                 self.link = None;
@@ -209,6 +253,7 @@ impl App {
             }
             Key::Char('s') => return self.servers.get(self.selected).map(|s| Action::Start(s.id.clone())),
             Key::Enter | Key::Tab | Key::Char('/') if self.running.is_some() => self.input = Some(String::new()),
+            Key::Enter | Key::Tab | Key::Char('/') if self.asleep.is_some() => self.message = "The server is asleep. Press s to wake it, then you can type commands.".into(),
             Key::Enter | Key::Tab | Key::Char('/') => self.message = "Start the server first (press s), then you can type commands.".into(),
             // Going private is always allowed, whatever happened to the membership.
             Key::Char('p') if self.public.is_some() => return Some(Action::GoPrivate),
@@ -224,6 +269,16 @@ impl App {
                 Some(s) => self.wizard = Some(Wizard::change_ram(s.id.clone(), s.ram_mb)),
                 None => {}
             },
+            Key::Char('q') if self.backing_up => self.message = "A backup is being made. Quit when it is done.".into(),
+            Key::Char('q') if self.running.is_none() && self.asleep.is_some() && !quitting => {
+                self.quit_asked = true;
+                self.message = if self.detachable {
+                    "The server is asleep and wakes when someone joins, but only while this app runs. Ctrl+D leaves it in the background; q again quits."
+                } else {
+                    "The server is asleep and wakes when someone joins, but only while this app is open. Press q again to quit anyway."
+                }
+                .into();
+            }
             Key::Char('q') => {
                 if self.running.is_none() {
                     return Some(Action::Quit);
@@ -245,7 +300,7 @@ mod tests {
         App::new(vec![server("a", "survival"), server("b", "creative")])
     }
     fn server(id: &str, name: &str) -> Server {
-        Server { id: id.into(), name: name.into(), kind: "paper".into(), ram_mb: 2048 }
+        Server { id: id.into(), name: name.into(), kind: "paper".into(), ram_mb: 2048, ..Default::default() }
     }
     fn typed(app: &mut App, text: &str) {
         for c in text.chars() {
@@ -507,6 +562,33 @@ mod tests {
         a.running = Some("a".into());
         assert_eq!(a.key(Key::Char('q')), None);
         assert!(a.message.contains("Ctrl+D"), "{}", a.message);
+    }
+
+    #[test]
+    fn quitting_while_a_server_sleeps_asks_once_more_and_backups_hold_the_quit() {
+        let mut a = app();
+        a.asleep = Some("a".into());
+        assert_eq!(a.key(Key::Char('q')), None);
+        assert!(a.message.contains("asleep"), "{}", a.message);
+        assert_eq!(a.key(Key::Char('q')), Some(Action::Quit));
+        a.key(Key::Char('q'));
+        a.key(Key::Down);
+        assert_eq!(a.key(Key::Char('q')), None, "any other key calls it off");
+        let mut a = app();
+        a.backing_up = true;
+        assert_eq!(a.key(Key::Char('q')), None);
+        assert!(a.message.contains("backup"), "{}", a.message);
+    }
+
+    #[test]
+    fn a_sleeping_server_wakes_with_s_and_explains_why_commands_wait() {
+        let mut a = app();
+        a.asleep = Some("a".into());
+        a.public = Some("play.voxelport.in:26001".into());
+        a.key(Key::Enter);
+        assert!(a.input.is_none() && a.message.contains("asleep"), "{}", a.message);
+        assert_eq!(a.key(Key::Char('s')), Some(Action::Start("a".into())));
+        assert_eq!(a.key(Key::Char('p')), Some(Action::GoPrivate), "going private is always possible");
     }
 
     #[test]

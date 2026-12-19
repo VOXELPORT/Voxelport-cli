@@ -67,6 +67,8 @@ pub enum Effect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Stay,
+    /// A backup or sleep setting changed: the server list shows it, so it is read again.
+    Saved,
     Close,
     Do(Effect),
 }
@@ -93,6 +95,9 @@ enum Page {
     NewAddress,
     Web,
     Invites(Vec<(i64, String)>),
+    Sleep,
+    /// Pick a number for one setting: (section in the profile, key).
+    Pick(&'static str, &'static str),
     Working,
 }
 
@@ -102,6 +107,8 @@ enum Item {
     Do(Effect),
     Set(&'static str, String),
     RemoveAddon(String),
+    /// Saves one backup or sleep setting at once. `value` is minutes, a count, or 0/1 for on and off.
+    Save { section: &'static str, key: &'static str, value: i64 },
     Info,
 }
 
@@ -143,6 +150,15 @@ fn on_off(v: &Value) -> String {
         Value::String(s) if s.is_empty() => "(empty)".into(),
         Value::String(s) => s.clone(),
         other => other.to_string(),
+    }
+}
+
+/// "30 min", "2 h", "1 h 30 min".
+pub fn minutes(n: i64) -> String {
+    match (n / 60, n % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
     }
 }
 
@@ -211,6 +227,7 @@ impl Menu {
                 rows.push(("Players and whitelist".into(), Item::Go(Page::Players)));
                 rows.push(("Settings".into(), Item::Go(Page::Settings)));
                 rows.push(("Backups".into(), Item::Go(Page::Backups)));
+                rows.push(("Auto-sleep".into(), Item::Go(Page::Sleep)));
                 if addons::supported(&kind) {
                     rows.push((if addons::folder_for(&kind) == "mods" { "Mods" } else { "Plugins" }.into(), Item::Go(Page::Addons)));
                 }
@@ -283,16 +300,53 @@ impl Menu {
                 "Player name to whitelist".into()
             }
             Page::Backups => {
-                if ctx.running {
-                    rows.push(info("Stop the server to back up or restore."));
+                if !can_back_up(&kind) {
+                    rows.push(info("Backups of Bedrock Dedicated Server are not in the terminal app yet."));
                 } else {
+                    let s = backups::backup_settings(&p);
                     rows.push(("+ Back up the world now".into(), Item::Do(Effect::Backup)));
+                    rows.push((format!("Automatic backups: {}", if s.auto { "on" } else { "off" }), Item::Save { section: "backups", key: "auto", value: i64::from(!s.auto) }));
+                    if s.auto {
+                        rows.push((format!("  Every {} while someone plays, and when it stops", minutes(s.interval_min)), Item::Go(Page::Pick("backups", "intervalMin"))));
+                        rows.push((format!("  Keep the newest {} automatic backups", s.keep), Item::Go(Page::Pick("backups", "keep"))));
+                    }
+                    let list = backups::list_backups(&backup_dir(&ctx.data, &ctx.id));
+                    if ctx.running && !list.is_empty() {
+                        rows.push(info("Stop the server to restore one."));
+                    }
+                    for b in list {
+                        let next = if ctx.running { Item::Info } else { Item::Go(Page::Restore(b.name.clone())) };
+                        rows.push((format!("{}  ({}, {})", b.name, b.reason, size(b.size)), next));
+                    }
                 }
-                for b in backups::list_backups(&backup_dir(&ctx.data, &ctx.id)) {
-                    let next = if ctx.running { Item::Info } else { Item::Go(Page::Restore(b.name.clone())) };
-                    rows.push((format!("{}  ({}, {})", b.name, b.reason, size(b.size)), next));
+                if ctx.running { "Backups (made while it runs: the world is saved first)".into() } else { "Backups (enter on one to restore it)".into() }
+            }
+            Page::Sleep => {
+                if !can_back_up(&kind) {
+                    rows.push(info("Auto-sleep is not available for Bedrock Dedicated Server."));
+                } else {
+                    let s = voxelport_core::sleep::sleep_settings(&p);
+                    rows.push((format!("Auto-sleep: {}", if s.auto { "on" } else { "off" }), Item::Save { section: "sleep", key: "auto", value: i64::from(!s.auto) }));
+                    if s.auto {
+                        rows.push((format!("  Sleep after {} with nobody on", minutes(s.idle_min)), Item::Go(Page::Pick("sleep", "idleMin"))));
+                    }
+                    rows.push(info("It sleeps only while the server is public. The address stays, and when someone joins the relay wakes it: they see a short message and join again a moment later."));
                 }
-                "Backups (enter on one to restore it)".into()
+                "Auto-sleep: stop when nobody plays, start when someone joins".into()
+            }
+            Page::Pick(section, key) => {
+                let (choices, label): (&[i64], fn(i64) -> String) = match (*section, *key) {
+                    ("backups", "intervalMin") => (&crate::auto::BACKUP_EVERY, |n| format!("Every {}", minutes(n))),
+                    ("backups", _) => (&crate::auto::BACKUP_KEEP, |n| format!("Keep {n}")),
+                    _ => (&crate::auto::SLEEP_AFTER, |n| format!("After {}", minutes(n))),
+                };
+                rows.extend(choices.iter().map(|&n| (label(n), Item::Save { section, key, value: n })));
+                match *key {
+                    "intervalMin" => "How often to back up",
+                    "keep" => "How many automatic backups to keep",
+                    _ => "Sleep after nobody has played for",
+                }
+                .into()
             }
             Page::Restore(backup) => {
                 rows.push(("No, keep the world as it is".into(), Item::Go(Page::Backups)));
@@ -419,6 +473,8 @@ impl Menu {
             Page::Choose(_) | Page::Value(_) => Page::Settings,
             Page::Player(_) | Page::AddName => Page::Players,
             Page::Restore(_) => Page::Backups,
+            Page::Pick("backups", _) => Page::Backups,
+            Page::Pick(..) => Page::Sleep,
             Page::RemoveAddon { .. } | Page::Search | Page::Results(_) => Page::Addons,
             Page::Files(rel) if !rel.is_empty() => Page::Files(rel.rsplit_once('/').map_or(String::new(), |(up, _)| up.to_string())),
             Page::ConfirmDelete { .. } => Page::Delete,
@@ -459,6 +515,20 @@ impl Menu {
                 match item {
                     Item::Go(page) => self.go(page, ctx),
                     Item::Set(k, v) => self.set(k, &v, ctx),
+                    Item::Save { section, key, value } => {
+                        let change = if key == "auto" { json!({ key: value == 1 }) } else { json!({ key: value }) };
+                        let back = if section == "backups" { Page::Backups } else { Page::Sleep };
+                        let at = if self.page == back { self.selected } else { 1 };
+                        match crate::auto::save(&ctx.data, &ctx.id, section, change) {
+                            Ok(()) => {
+                                self.go(back, ctx);
+                                self.selected = at.min(self.rows.len().saturating_sub(1));
+                                self.note = "Saved.".into();
+                            }
+                            Err(e) => self.note = e,
+                        }
+                        return Outcome::Saved;
+                    }
                     Item::RemoveAddon(id) => {
                         let dir = server_dir(&profile(ctx));
                         self.note = match addons::remove(&dir, &id, ctx.running) {
@@ -784,6 +854,39 @@ mod tests {
         f.ctx.running = true;
         let mut m = Menu::open(&f.ctx);
         pick(&mut m, &f.ctx, "Backups");
-        assert!(m.labels()[0].starts_with("Stop the server"));
+        assert_eq!(pick(&mut m, &f.ctx, "+ Back up"), Outcome::Do(Effect::Backup), "a running server can be backed up too");
+    }
+
+    #[test]
+    fn automatic_backups_can_be_switched_and_timed() {
+        let f = fixture();
+        let mut m = Menu::open(&f.ctx);
+        pick(&mut m, &f.ctx, "Backups");
+        assert!(m.labels().iter().any(|l| l.contains("Every 30 min")), "{:?}", m.labels());
+        pick(&mut m, &f.ctx, "  Every");
+        assert_eq!(pick(&mut m, &f.ctx, "Every 2 h"), Outcome::Saved);
+        assert!(m.labels().iter().any(|l| l.contains("Every 2 h")), "back on the backups page: {:?}", m.labels());
+        pick(&mut m, &f.ctx, "Automatic backups: on");
+        assert!(m.labels().contains(&"Automatic backups: off") && !m.labels().iter().any(|l| l.contains("Every")));
+        assert!(!crate::auto::backup_settings(&f.ctx.data, &f.ctx.id).auto);
+    }
+
+    #[test]
+    fn auto_sleep_can_be_switched_and_timed() {
+        let f = fixture();
+        let mut m = Menu::open(&f.ctx);
+        pick(&mut m, &f.ctx, "Auto-sleep");
+        pick(&mut m, &f.ctx, "  Sleep after");
+        assert_eq!(pick(&mut m, &f.ctx, "After 1 h"), Outcome::Saved);
+        assert_eq!(crate::auto::sleep_settings(&f.ctx.data, &f.ctx.id).idle_min, 60);
+        pick(&mut m, &f.ctx, "Auto-sleep: on");
+        assert!(!crate::auto::sleep_settings(&f.ctx.data, &f.ctx.id).auto);
+        assert_eq!(m.key(Key::Esc, &f.ctx), Outcome::Stay, "esc goes back to the main options");
+        assert!(m.labels().contains(&"Auto-sleep"));
+    }
+
+    #[test]
+    fn minutes_read_naturally() {
+        assert_eq!((minutes(15), minutes(60), minutes(90), minutes(720)), ("15 min".into(), "1 h".into(), "1 h 30 min".into(), "12 h".into()));
     }
 }

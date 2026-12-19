@@ -2,17 +2,20 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{self, Event as Term, KeyCode, KeyEventKind, KeyModifiers};
+use tokio::sync::Notify;
 use voxelport_core::server_process::{Event, ServerProcess, StopPolicy};
 use voxelport_core::bedrock_endpoint::{endpoint_ready, remember_bedrock_endpoint, Endpoint, FullEndpoint};
 use voxelport_core::tunnel::Tunnel;
 use voxelport_core::webcontrol::Outcome as WebOutcome;
 use voxelport_core::profiles;
+use voxelport_core::sleep::{who_is_there, SleepSchedule, SleepSettings};
 
 use crate::app::{Action, App, Key};
+use crate::auto::{self, BackupClock};
 use crate::jobs;
 use crate::menu::{Ctx, Effect, Menu, Outcome, WebState};
 use crate::online::{self, Online};
@@ -65,6 +68,40 @@ enum Note {
     InviteLink(String, Effect, Result<String, String>),
     InviteList(String, Effect, Result<Vec<(i64, String)>, String>),
     WebChecked(String, String),
+    /// A backup finished: which server, why it was made (manual, auto or stop) and how it went.
+    Backed(String, &'static str, Result<String, String>),
+    /// How many players the running server reported, for auto-sleep (None: it did not answer).
+    Counted(String, Option<u64>),
+}
+
+fn now_ms() -> i64 {
+    (voxelport_core::account::system_clock())()
+}
+
+/// Starts a backup of the server (live when it runs), unless one is being made already.
+#[allow(clippy::too_many_arguments)]
+fn start_backup(app: &mut App, server: &ServerProcess, saved: &Arc<Notify>, data: &Path, id: &str, reason: &'static str, live: bool, tx: &tokio::sync::mpsc::UnboundedSender<Note>) -> bool {
+    if app.backing_up {
+        return false;
+    }
+    app.backing_up = true;
+    if reason != "stop" {
+        app.log(format!("[VoxelPort] {} backup: saving the world…", if reason == "auto" { "Automatic" } else { "Making a" }));
+    }
+    let (tx, data, id) = (tx.clone(), data.to_path_buf(), id.to_string());
+    if live {
+        let (server, saved) = (server.clone(), saved.clone());
+        tokio::spawn(async move {
+            let result = auto::live_backup(server, saved, data, id.clone(), reason).await;
+            let _ = tx.send(Note::Backed(id, reason, result));
+        });
+    } else {
+        tokio::task::spawn_blocking(move || {
+            let result = jobs::backup_as(&data, &id, reason);
+            let _ = tx.send(Note::Backed(id, reason, result));
+        });
+    }
+    true
 }
 
 fn web_state(data: &Path, id: &str, online: &Online, web: &Web) -> WebState {
@@ -104,6 +141,27 @@ fn edit(path: &Path, paused: &AtomicBool) -> Result<(), String> {
     result.map(|_| ()).map_err(|e| format!("Couldn't open {editor}: {e}"))
 }
 
+/// Marks a server as starting and gets it ready on another task.
+fn begin(app: &mut App, id: &str, starting: &mut u64, restarted_for: &mut Option<FullEndpoint>, data: &Path, token: &str, tx: &tokio::sync::mpsc::UnboundedSender<Note>) {
+    app.running = Some(id.to_string());
+    app.status = "preparing".into();
+    *restarted_for = None;
+    *starting += 1;
+    prepare(*starting, data, id, token, tx);
+}
+
+fn kind_of(data: &Path, id: &str) -> String {
+    profiles::get(data, id).and_then(|p| p["type"].as_str().map(str::to_string)).unwrap_or_default()
+}
+
+fn has_backups(data: &Path, id: &str) -> bool {
+    !voxelport_core::backups::list_backups(&crate::menu::backup_dir(data, id)).is_empty()
+}
+
+fn newest_backup(data: &Path, id: &str) -> Option<i64> {
+    voxelport_core::backups::list_backups(&crate::menu::backup_dir(data, id)).first().map(|b| b.created_at)
+}
+
 fn account_state(online: &Online, app: &mut App) {
     app.allowed = online.gate().allowed;
     app.account = online.label();
@@ -113,6 +171,8 @@ fn stopped(app: &mut App) {
     app.running = None;
     app.input = None;
     app.players = 0;
+    app.online_names.clear();
+    app.online_since = None;
 }
 
 pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
@@ -167,6 +227,20 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
     let (mut web, mut web_requests) = Web::new(online.account.clone(), &online.token);
     // Keeps what the web page sees current even while nothing else happens.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    // Automatic backups and auto-sleep. `saved` hears the server's "Saved the game" for a live backup.
+    let saved = Arc::new(Notify::new());
+    let mut clock = BackupClock::default();
+    let sleep_cfg = Arc::new(Mutex::new(SleepSettings { auto: false, idle_min: 20 }));
+    let sleep_due = Arc::new(AtomicBool::new(false));
+    let mut schedule = {
+        let (cfg, due) = (sleep_cfg.clone(), sleep_due.clone());
+        SleepSchedule::new(move || *cfg.lock().unwrap(), move || due.store(true, Ordering::SeqCst))
+    };
+    let mut checks = tokio::time::interval(auto::CHECK_EVERY);
+    // When a wake-up start was last tried, a wake that waits for a backup to finish, and the server that just stopped.
+    let mut last_wake: i64 = i64::MIN / 2;
+    let mut wake_after_backup: Option<String> = None;
+    let mut just_stopped: Option<String> = None;
     app.detachable = std::env::var_os("VOXELPORT_BACKGROUND").is_some();
     if app.detachable {
         app.message = "Ctrl+D leaves this running in the background.".into();
@@ -177,8 +251,8 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
         if let Err(e) = terminal.draw(|f| ui::draw(f, &app)) {
             break Err(e.to_string());
         }
-        // A server that is no longer running has nothing to be public.
-        if app.running.is_none() && app.public.is_some() {
+        // A server that is no longer running has nothing to be public, unless it sleeps and waits to be woken.
+        if app.running.is_none() && app.public.is_some() && app.asleep.is_none() {
             public.close();
             (app.public, app.bedrock) = (None, None);
         }
@@ -210,13 +284,15 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                     ("start", Some(id)) => {
                         if app.running.is_some() {
                             WebOutcome::err(if mine { "The server is already running." } else { "Another server is running in the app." })
+                        } else if app.backing_up {
+                            WebOutcome::err("A backup is being made. Try again in a moment.")
                         } else {
+                            if app.asleep.as_ref().is_some_and(|a| *a != id) {
+                                public.close();
+                                (app.public, app.bedrock, app.asleep) = (None, None, None);
+                            }
                             app.console.clear();
-                            app.running = Some(id.clone());
-                            app.status = "preparing".into();
-                            restarted_for = None;
-                            starting += 1;
-                            prepare(starting, &data, &id, &online.token, &notes_tx);
+                            begin(&mut app, &id, &mut starting, &mut restarted_for, &data, &online.token, &notes_tx);
                             WebOutcome::ok("Starting")
                         }
                     }
@@ -248,13 +324,53 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                 app.log(format!("[VoxelPort] Web control: {} - {}", request.action, outcome.message));
                 let _ = request.reply.send(outcome);
             }
+            _ = checks.tick() => {
+                if let Some(id) = app.running.clone().filter(|_| app.status == "online" && !restarting) {
+                    let java = crate::menu::can_back_up(&kind_of(&data, &id));
+                    if java && !app.backing_up && clock.due(&id, auto::backup_settings(&data, &id), has_backups(&data, &id), now_ms()) {
+                        start_backup(&mut app, &server, &saved, &data, &id, "auto", true, &notes_tx);
+                    }
+                    // Only the relay can wake a sleeping server, so auto-sleep applies while it is public on a relay that can.
+                    if java && public.can_wake() {
+                        let port = profiles::get(&data, &id).map(|p| setup::public_ports(&p).java);
+                        let tx = notes_tx.clone();
+                        tokio::spawn(async move {
+                            let counted = match port {
+                                Some(port) => voxelport_core::slp::players_online(port, Duration::from_secs(3)).await,
+                                None => None,
+                            };
+                            let _ = tx.send(Note::Counted(id, counted));
+                        });
+                    } else {
+                        // Time it could not have slept is not idle time.
+                        schedule.tick(&[], false, now_ms() * auto::clock_speed());
+                    }
+                }
+            }
             ev = public.event() => match public.handle(ev) {
                 Some(Signal::Say(line)) => app.log(format!("[VoxelPort] {line}")),
+                Some(Signal::Wake) => {
+                    let Some(id) = app.asleep.clone() else { continue };
+                    if app.running.is_some() {
+                        continue;
+                    }
+                    if app.backing_up {
+                        wake_after_backup = Some(id);
+                        continue;
+                    }
+                    let now = now_ms();
+                    if now - last_wake < auto::WAKE_RETRY_MS {
+                        continue;
+                    }
+                    last_wake = now;
+                    app.log("[VoxelPort] Someone is joining: waking the server up.".into());
+                    begin(&mut app, &id, &mut starting, &mut restarted_for, &data, &online.token, &notes_tx);
+                }
                 Some(Signal::Problem(e)) => {
                     app.log(format!("[VoxelPort] {e}"));
                     app.message = e;
                 }
-                Some(Signal::Closed) => (app.public, app.bedrock) = (None, None),
+                Some(Signal::Closed) => (app.public, app.bedrock, app.asleep) = (None, None, None),
                 Some(Signal::Bedrock { host, port }) => {
                     let Some(id) = app.running.clone() else { continue };
                     let Some(profile) = profiles::get(&data, &id) else { continue };
@@ -357,6 +473,55 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                         None => app.message = said,
                     }
                 }
+                Note::Backed(id, reason, result) => {
+                    app.backing_up = false;
+                    app.servers = crate::servers(&data);
+                    match &result {
+                        Ok(said) => {
+                            clock.done(&id, now_ms(), app.players);
+                            app.log(format!("[VoxelPort] {said}"));
+                        }
+                        Err(e) => {
+                            app.log(format!("[VoxelPort] Backup failed: {e}"));
+                            if reason != "manual" {
+                                app.message = format!("The automatic backup failed: {e}");
+                            }
+                        }
+                    }
+                    if reason == "manual" {
+                        let said = result.unwrap_or_else(|e| e);
+                        let ctx = context(&data, &id, &app, &server, web_state(&data, &id, &online, &web));
+                        match app.menu.as_mut().filter(|_| menu_for == id) {
+                            Some(menu) => menu.finished(&Effect::Backup, said, &ctx),
+                            None => app.message = said,
+                        }
+                    }
+                    if let Some(wake) = wake_after_backup.take() {
+                        if app.running.is_none() && app.asleep.as_deref() == Some(wake.as_str()) {
+                            app.log("[VoxelPort] Someone is joining: waking the server up.".into());
+                            last_wake = now_ms();
+                            begin(&mut app, &wake, &mut starting, &mut restarted_for, &data, &online.token, &notes_tx);
+                        }
+                    }
+                }
+                Note::Counted(id, counted) => {
+                    if app.running.as_deref() == Some(id.as_str()) && app.status == "online" && !restarting && !app.backing_up && public.can_wake() {
+                        *sleep_cfg.lock().unwrap() = auto::sleep_settings(&data, &id);
+                        let there = who_is_there(&server.online_names(), counted);
+                        let ready = there.is_some();
+                        schedule.tick(&there.unwrap_or_default(), ready, now_ms() * auto::clock_speed());
+                        if sleep_due.swap(false, Ordering::SeqCst) {
+                            let idle = sleep_cfg.lock().unwrap().idle_min;
+                            app.log(format!("[VoxelPort] Nobody has played for {}, so the server is going to sleep. It starts again when someone tries to join.", crate::menu::minutes(idle)));
+                            public.sleep();
+                            app.asleep = Some(id);
+                            starting += 1;
+                            restarting = false;
+                            let server = server.clone();
+                            tokio::spawn(async move { server.stop().await });
+                        }
+                    }
+                }
                 Note::InviteList(id, effect, result) => {
                     let ctx = context(&data, &id, &app, &server, web_state(&data, &id, &online, &web));
                     if let Some(menu) = app.menu.as_mut().filter(|_| menu_for == id) {
@@ -395,25 +560,60 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                 }
             },
             Some(ev) = events.recv() => match ev {
-                Event::Log(line) => app.log(line),
-                Event::Players(n) => app.players = n,
+                Event::Log(line) => {
+                    if auto::is_saved(&line) {
+                        saved.notify_waiters();
+                    }
+                    app.log(line);
+                }
+                Event::Players(n) => {
+                    app.players = n;
+                    clock.players(n);
+                    app.online_names = server.online_names();
+                }
+                Event::Names(names) => app.online_names = names,
                 Event::Status(s) => {
                     app.status = s.as_str().to_string();
+                    if app.status == "online" {
+                        app.online_since = Some(Instant::now());
+                        if let Some(id) = app.running.clone() {
+                            clock.online(&id, newest_backup(&data, &id));
+                        }
+                        // Up again, whether started by hand or woken: the relay bridges players to it as usual.
+                        schedule.reset();
+                        public.wake();
+                        app.asleep = None;
+                        last_wake = i64::MIN / 2;
+                    }
                     if !server.is_running() && !restarting {
+                        if app.running.is_some() {
+                            just_stopped = app.running.clone();
+                        }
                         stopped(&mut app);
                     }
                 }
-                Event::Exit(_) => {
+                Event::Exit(code) => {
                     match app.running.clone() {
                         Some(id) if restarting => {
                             app.status = "restarting".into();
                             starting += 1;
                             prepare(starting, &data, &id, &online.token, &notes_tx);
                         }
-                        _ => stopped(&mut app),
+                        ran => {
+                            stopped(&mut app);
+                            // A clean stop gets one last backup, so the finished state is always kept.
+                            if let Some(id) = ran.or_else(|| just_stopped.take()) {
+                                let wanted = code == Some(0)
+                                    && crate::menu::can_back_up(&kind_of(&data, &id))
+                                    && clock.wants_stop_backup(&id, auto::backup_settings(&data, &id), has_backups(&data, &id), now_ms());
+                                if wanted {
+                                    start_backup(&mut app, &server, &saved, &data, &id, "stop", false, &notes_tx);
+                                }
+                            }
+                        }
                     }
+                    just_stopped = None;
                 }
-                Event::Names(_) => {}
             },
             Some(term) = keys.recv() => {
                 // A new size, or a window just opened on a background app: draw everything again.
@@ -430,7 +630,7 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                     let ctx = context(&data, &menu_for, &app, &server, web_state(&data, &menu_for, &online, &web));
                     let outcome = app.menu.as_mut().map(|m| m.key(key, &ctx)).unwrap_or(Outcome::Stay);
                     match outcome {
-                        Outcome::Stay => app.servers = crate::servers(&data),
+                        Outcome::Stay | Outcome::Saved => app.servers = crate::servers(&data),
                         Outcome::Close => app.menu = None,
                         Outcome::Do(effect) => match effect {
                             Effect::Memory => {
@@ -450,6 +650,18 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                             Effect::Command(line) => {
                                 if !server.send_command(&line).await {
                                     app.message = "The server did not take that command.".into();
+                                }
+                            }
+                            Effect::Backup => {
+                                let said = if ctx.running && app.status != "online" {
+                                    Some("Wait until the server is online, then back up.")
+                                } else if !start_backup(&mut app, &server, &saved, &data, &menu_for, "manual", ctx.running, &notes_tx) {
+                                    Some("A backup is being made already.")
+                                } else {
+                                    None
+                                };
+                                if let (Some(said), Some(menu)) = (said, &mut app.menu) {
+                                    menu.finished(&Effect::Backup, said.into(), &ctx);
                                 }
                             }
                             Effect::WebSet(on) => {
@@ -516,13 +728,17 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                                     };
                                 }
                             }
+                            Effect::Restore(_) if app.backing_up => {
+                                if let Some(menu) = &mut app.menu {
+                                    menu.finished(&Effect::Backup, "A backup is being made. Restore when it is done.".into(), &ctx);
+                                }
+                            }
                             slow => {
                                 let (tx, data, id) = (notes_tx.clone(), data.clone(), menu_for.clone());
                                 let running = ctx.running;
                                 tokio::task::spawn_blocking(move || {
                                     let note = match &slow {
                                         Effect::Search(query) => Note::Found(id.clone(), slow.clone(), jobs::search(&data, &id, query)),
-                                        Effect::Backup => Note::Job(id.clone(), slow.clone(), jobs::backup(&data, &id)),
                                         Effect::Restore(name) => Note::Job(id.clone(), slow.clone(), jobs::restore(&data, &id, name)),
                                         Effect::InstallAddon(hit) => Note::Job(id.clone(), slow.clone(), jobs::install_addon(&data, &id, hit, running)),
                                         Effect::Bedrock(on) => Note::Job(id.clone(), slow.clone(), setup::set_bedrock(&data, &id, *on)),
@@ -546,12 +762,21 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                 match action {
                     Some(Action::Quit) => break Ok(()),
                     Some(Action::Start(id)) => {
-                        app.console.clear();
-                        app.running = Some(id.clone());
-                        app.status = "preparing".into();
-                        restarted_for = None;
-                        starting += 1;
-                        prepare(starting, &data, &id, &online.token, &notes_tx);
+                        if app.backing_up {
+                            app.message = "A backup is being made. Start again in a moment.".into();
+                            continue;
+                        }
+                        match app.asleep.clone() {
+                            // Waking it by hand keeps its address.
+                            Some(asleep) if asleep == id => app.log("[VoxelPort] Waking the server up.".into()),
+                            Some(_) => {
+                                public.close();
+                                (app.public, app.bedrock, app.asleep) = (None, None, None);
+                                app.console.clear();
+                            }
+                            None => app.console.clear(),
+                        }
+                        begin(&mut app, &id, &mut starting, &mut restarted_for, &data, &online.token, &notes_tx);
                     }
                     Some(Action::Stop) => {
                         starting += 1;
@@ -615,7 +840,7 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                     }
                     Some(Action::GoPrivate) => {
                         public.close();
-                        (app.public, app.bedrock) = (None, None);
+                        (app.public, app.bedrock, app.asleep) = (None, None, None);
                     }
                     Some(Action::SignIn) => {
                         let (account, tx) = (online.account.clone(), notes_tx.clone());

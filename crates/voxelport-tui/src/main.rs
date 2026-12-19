@@ -2,6 +2,7 @@
 //! window app. Beta, published at https://cli.voxelport.in (tools/publish-cli.sh).
 
 mod app;
+mod auto;
 #[cfg(target_os = "linux")]
 mod background;
 mod jobs;
@@ -10,6 +11,7 @@ mod online;
 mod public;
 mod run;
 mod setup;
+mod theme;
 mod ui;
 mod web;
 mod wizard;
@@ -54,7 +56,20 @@ fn servers(data: &Path) -> Vec<Server> {
         .iter()
         .map(|p| {
             let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
-            Server { id: text("id"), name: text("name"), kind: text("type"), ram_mb: p["maxRamMb"].as_u64().unwrap_or(2048) as u32 }
+            let id = text("id");
+            let backups = voxelport_core::backups::backup_settings(p);
+            let sleep = voxelport_core::sleep::sleep_settings(p);
+            let can_back_up = menu::can_back_up(&text("type"));
+            Server {
+                version: Some(text("version")).filter(|v| v != "unknown").unwrap_or_default(),
+                sleep_min: (sleep.auto && can_back_up).then_some(sleep.idle_min),
+                backup_min: (backups.auto && can_back_up).then_some(backups.interval_min),
+                last_backup_ms: voxelport_core::backups::list_backups(&menu::backup_dir(data, &id)).first().map(|b| b.created_at),
+                kind: text("type"),
+                name: text("name"),
+                ram_mb: p["maxRamMb"].as_u64().unwrap_or(2048) as u32,
+                id,
+            }
         })
         .collect()
 }
