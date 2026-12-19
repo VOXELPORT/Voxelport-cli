@@ -22,12 +22,18 @@ for f in "${FILES[@]}"; do scp -i "$KEY" -q "$BUILDS/$f" "$HOST:$DIR/$f.new"; do
 for f in install.sh install.ps1 index.html SHA256SUMS version.txt; do
   tr -d '\r' < "$SITE/$f" | ssh -i "$KEY" "$HOST" "cat > $DIR/$f.new"
 done
-# version.txt goes last, so an app never hears of a version whose files are not there yet.
-ssh -i "$KEY" "$HOST" "cd $DIR && for f in ${FILES[*]} install.sh install.ps1 index.html SHA256SUMS version.txt; do chmod 644 \$f.new && mv \$f.new \$f; done"
-
+ssh -i "$KEY" "$HOST" "cd $DIR && for f in ${FILES[*]} install.sh install.ps1 index.html SHA256SUMS; do chmod 644 \$f.new && mv \$f.new \$f; done"
+# Cloudflare can serve the old file for a few seconds. Wait until every build is really live, and only then
+# publish version.txt, so no app is told about a version it would download the old file for.
 for f in "${FILES[@]}"; do
   want="$(sha256sum "$BUILDS/$f" | cut -d' ' -f1)"
-  got="$(curl -fsSL "https://cli.voxelport.in/$f" | sha256sum | cut -d' ' -f1)"
-  [ "$want" = "$got" ] || { echo "$f on the site does not match" >&2; exit 1; }
+  for try in $(seq 1 30); do
+    got="$(curl -fsSL "https://cli.voxelport.in/$f?check=$try" | sha256sum | cut -d' ' -f1)"
+    [ "$want" = "$got" ] && break
+    [ "$try" = 30 ] && { echo "$f on the site does not match; version.txt was not published" >&2; exit 1; }
+    sleep 2
+  done
   echo "published $f ${want:0:12}"
 done
+ssh -i "$KEY" "$HOST" "cd $DIR && chmod 644 version.txt.new && mv version.txt.new version.txt"
+echo "version.txt: $(curl -fsSL https://cli.voxelport.in/version.txt)"
