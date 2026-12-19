@@ -1,3 +1,5 @@
 * text=auto
 *.sh text eol=lf
 *.ps1 text eol=crlf
+# Built into the program with include_str!: keep Unix line endings on every checkout.
+crates/voxelport-tui/src/station.txt text eol=lf
