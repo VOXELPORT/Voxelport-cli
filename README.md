@@ -16,7 +16,7 @@
 
 A terminal app for **Linux** and **Windows**. Create, run and share a Minecraft server without leaving the terminal. It uses the same core as the desktop app: servers, backups, add-ons, accounts and the relay tunnel.
 
-> **India only for now: one relay, one region.**
+Relays in **India**, **Europe** and **Los Angeles**: the app picks the closest one by itself, so friends anywhere get a low ping.
 
 ## What it does
 

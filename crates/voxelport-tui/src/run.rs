@@ -557,6 +557,8 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                 Note::Route(attempt, route) => {
                     if attempt == public.attempt && app.public.is_some() {
                         if let Some(profile) = app.running.as_deref().and_then(|id| profiles::get(&data, id)) {
+                            let label = voxelport_core::regions::REGIONS.iter().find(|r| r.id == route.region).map_or(route.region.as_str(), |r| r.label);
+                            app.log(format!("[VoxelPort] Using the {label} relay (the closest one, or where your custom address lives)."));
                             public.open(route, online.token.clone(), setup::public_ports(&profile));
                         }
                     }
