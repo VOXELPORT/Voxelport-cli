@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use voxelport_core::account::{system_clock, AccountOptions, AppAccount, OpenExternal, DEFAULT_SIGN_IN_TIMEOUT};
-use voxelport_core::gate::{gate_for, record_install, Banner, Gate, InstallRecord};
+use voxelport_core::gate::{gate_for, record_install, Gate, InstallRecord};
 use voxelport_core::identity::load_or_create_token;
 use voxelport_core::regions::the_region;
 use voxelport_core::secrets;
@@ -55,12 +55,6 @@ impl Online {
 
     pub fn gate(&self) -> Gate {
         gate_for(&self.account.snapshot(), self.install.existing_install, (system_clock())())
-    }
-
-    /// Web control wants a signed-in account in good standing, with nothing pending.
-    pub fn web_allowed(&self) -> bool {
-        let gate = self.gate();
-        self.account.snapshot().session && gate.allowed && !gate.must_sign_in && gate.banner == Banner::None
     }
 
     /// A few words for the header.

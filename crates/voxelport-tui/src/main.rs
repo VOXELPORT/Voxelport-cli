@@ -14,7 +14,6 @@ mod setup;
 mod theme;
 mod ui;
 mod update;
-mod web;
 mod wizard;
 
 use std::path::{Path, PathBuf};

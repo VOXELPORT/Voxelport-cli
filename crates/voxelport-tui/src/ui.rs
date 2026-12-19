@@ -106,20 +106,6 @@ pub fn draw(f: &mut Frame, app: &App) {
         draw_wizard(f, wizard);
     }
 
-    if let Some(link) = &app.link {
-        let area = f.area();
-        f.render_widget(Clear, area);
-        // No border beside it, so it copies cleanly.
-        let text = vec![
-            Line::styled("Send this invite link to your friend. It works for 7 days, and they must be in the VoxelPort Discord.", theme::text()),
-            Line::raw(""),
-            Line::styled(link.as_str(), theme::accent_bold()),
-            Line::raw(""),
-            Line::styled("Press esc when you have copied it.", theme::dim()),
-        ];
-        f.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), area);
-    }
-
     if let Some(url) = &app.sign_in_url {
         draw_sign_in(f, url, &app.pasted, &app.message);
     }

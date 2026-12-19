@@ -105,8 +105,6 @@ pub struct App {
     pub wizard: Option<Wizard>,
     /// Some while a server's options menu is open. It takes the keys.
     pub menu: Option<Menu>,
-    /// Some while a link to copy fills the screen.
-    pub link: Option<String>,
     /// The app is kept running in the background, so Ctrl+D leaves it.
     pub detachable: bool,
     /// The server that auto-sleep stopped. Its address stays up, and it starts again when someone joins.
@@ -146,7 +144,6 @@ impl App {
             pasted: String::new(),
             wizard: None,
             menu: None,
-            link: None,
             detachable: false,
             asleep: None,
             online_names: Vec::new(),
@@ -170,7 +167,7 @@ impl App {
 
     /// Ctrl+C: closes whatever is open; with nothing open it asks to quit, so a running server is never abandoned.
     pub fn interrupt(&mut self) -> Option<Action> {
-        if self.sign_in_url.is_some() || self.wizard.is_some() || self.link.is_some() {
+        if self.sign_in_url.is_some() || self.wizard.is_some() {
             return self.key(Key::Esc);
         }
         if self.menu.take().is_some() {
@@ -185,12 +182,6 @@ impl App {
         // Only the very next key can confirm a stop, or quitting while a server sleeps.
         let confirming = std::mem::take(&mut self.stop_asked);
         let quitting = std::mem::take(&mut self.quit_asked);
-        if self.link.is_some() {
-            if matches!(key, Key::Esc | Key::Enter) {
-                self.link = None;
-            }
-            return None;
-        }
         if let Some(url) = &self.sign_in_url {
             match key {
                 Key::Esc => {
@@ -614,16 +605,6 @@ mod tests {
         a.update = Some("0.5.0".into());
         assert_eq!(a.key(Key::Char('u')), Some(Action::Update));
         assert_eq!(a.key(Key::Char('u')), None, "already downloading");
-    }
-
-    #[test]
-    fn a_link_on_screen_takes_the_keys_until_it_is_closed() {
-        let mut a = app();
-        a.link = Some("https://web.voxelport.in/j/x".into());
-        assert_eq!(a.key(Key::Char('s')), None);
-        assert!(a.link.is_some());
-        a.key(Key::Esc);
-        assert!(a.link.is_none());
     }
 
     #[test]
