@@ -11,6 +11,7 @@ use voxelport_core::server_process::{Event, ServerProcess, StopPolicy};
 use voxelport_core::bedrock_endpoint::{endpoint_ready, remember_bedrock_endpoint, Endpoint, FullEndpoint};
 use voxelport_core::tunnel::Tunnel;
 use voxelport_core::profiles;
+use voxelport_core::webcontrol::Outcome as WebOutcome;
 use voxelport_core::sleep::{who_is_there, SleepSchedule, SleepSettings};
 
 use crate::app::{Action, App, Key};
@@ -21,6 +22,7 @@ use crate::online::{self, Online};
 use crate::public::{load_address, Public, Route, Signal};
 use crate::setup::{self, Launch};
 use crate::ui;
+use crate::web::{self, Web};
 use crate::wizard::Wizard;
 
 async fn launch(server: &ServerProcess, launch: Launch) -> Result<(), String> {
@@ -233,7 +235,10 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
     // Which start is being prepared; stopping moves it on, so a late answer starts nothing.
     let mut starting: u64 = 0;
     account_state(&online, &mut app);
-    // Redraws the screen every second, so the uptime keeps counting.
+    // The web dashboard: on by itself once signed in, for the server that runs (or ran last). Host only.
+    let (mut web, mut web_requests) = Web::new(online.account.clone(), &online.token);
+    let mut last_ran: Option<String> = None;
+    // Redraws the screen every second (the uptime keeps counting) and keeps the dashboard current.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     // Automatic backups and auto-sleep. `saved` hears the server's "Saved the game" for a live backup.
     let saved = Arc::new(Notify::new());
@@ -267,6 +272,9 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
         if app.running.is_none() {
             restarting = false;
         }
+        if app.running.is_some() {
+            last_ran = app.running.clone();
+        }
         if app.public.is_some() {
             if let Some(address) = public.address() {
                 app.public = Some(address);
@@ -274,7 +282,63 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
             app.bedrock = public.bedrock_address();
         }
         tokio::select! {
-            _ = tick.tick() => {}
+            _ = tick.tick() => {
+                web.sync(true, online.web_allowed());
+                if web.is_listening() {
+                    let mine = app.running.is_some();
+                    let (players, lines) = if mine { (server.online_names(), server.recent_logs()) } else { (Vec::new(), Vec::new()) };
+                    web.publish(web::status_word(mine, &app.status), players, lines);
+                }
+            }
+            // A button pressed on the owner's dashboard does what the matching key does.
+            Some(request) = web_requests.recv() => {
+                let chosen = app.running.clone().or_else(|| last_ran.clone()).or_else(|| app.servers.get(app.selected).map(|s| s.id.clone())).filter(|id| profiles::get(&data, id).is_some());
+                let mine = app.running.is_some();
+                let outcome = match (request.action.as_str(), chosen) {
+                    (_, None) => WebOutcome::err("There is no server in the app yet."),
+                    ("start", Some(id)) => {
+                        if mine {
+                            WebOutcome::err("The server is already running.")
+                        } else if app.backing_up {
+                            WebOutcome::err("A backup is being made. Try again in a moment.")
+                        } else {
+                            if app.asleep.as_ref().is_some_and(|a| *a != id) {
+                                public.close();
+                                (app.public, app.bedrock, app.asleep) = (None, None, None);
+                            }
+                            app.console.clear();
+                            begin(&mut app, &id, &mut starting, &mut restarted_for, &data, &online.token, &notes_tx);
+                            WebOutcome::ok("Starting")
+                        }
+                    }
+                    ("stop", Some(_)) if mine => {
+                        starting += 1;
+                        restarting = false;
+                        if server.is_running() {
+                            let server = server.clone();
+                            tokio::spawn(async move { server.stop().await });
+                        } else {
+                            stopped(&mut app);
+                        }
+                        WebOutcome::ok("Stopping")
+                    }
+                    ("restart", Some(_)) if mine && server.is_running() => {
+                        restarting = true;
+                        let server = server.clone();
+                        tokio::spawn(async move { server.stop().await });
+                        WebOutcome::ok("Restarting")
+                    }
+                    ("kick", Some(_)) if mine => match request.player.as_deref() {
+                        Some(name) if server.online_names().iter().any(|n| n == name) => {
+                            if server.player_action("kick", name).await { WebOutcome::ok("Kicked") } else { WebOutcome::err("Could not kick.") }
+                        }
+                        _ => WebOutcome::err("That player is not online."),
+                    },
+                    _ => WebOutcome::err("The server is not running."),
+                };
+                app.log(format!("[VoxelPort] Dashboard: {} - {}", request.action, outcome.message));
+                let _ = request.reply.send(outcome);
+            }
             _ = checks.tick() => {
                 if let Some(id) = app.running.clone().filter(|_| app.status == "online" && !restarting) {
                     let java = crate::menu::can_back_up(&kind_of(&data, &id));
@@ -352,7 +416,7 @@ pub async fn run(data: PathBuf, mut app: App) -> Result<(), String> {
                     app.sign_in_url = None;
                     account_state(&online, &mut app);
                     app.message = match result {
-                        Ok(()) => "Signed in.".into(),
+                        Ok(()) => "Signed in. Your server now shows on your dashboard at web.voxelport.in while VoxelPort runs.".into(),
                         Err(e) => format!("Sign-in did not finish ({e}). Press d to try again."),
                     };
                 }

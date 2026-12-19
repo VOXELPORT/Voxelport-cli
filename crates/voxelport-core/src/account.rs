@@ -19,6 +19,15 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch, Notify};
 
 use crate::fsutil::atomic_write;
+
+/// The User-Agent sent to the accounts service, which tells the apps apart by it (the terminal app sets
+/// "VoxelPort-Terminal/<version>"). Unset, ureq's own is sent, as before.
+static APP_USER_AGENT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Names this app to the accounts service. Call once, before signing in or calling the service.
+pub fn set_user_agent(user_agent: String) {
+    let _ = APP_USER_AGENT.set(user_agent);
+}
 use crate::gate::{Config, LastGood, MemberStatus, StatusError};
 use crate::identity::{decrypt_token, encrypt_token, passphrase_problem, short_id, SecretBox, ITERATIONS};
 
@@ -426,7 +435,11 @@ impl Inner {
         let url = format!("{}{}", self.base_url, path);
         let auth = session.map(|s| format!("Bearer {s}"));
         tokio::task::spawn_blocking(move || {
-            let agent = ureq::AgentBuilder::new().redirects(0).timeout(timeout).build();
+            let mut builder = ureq::AgentBuilder::new().redirects(0).timeout(timeout);
+            if let Some(ua) = APP_USER_AGENT.get() {
+                builder = builder.user_agent(ua);
+            }
+            let agent = builder.build();
             let mut req = agent.request(method, &url).set("content-type", "application/json");
             if let Some(a) = &auth {
                 req = req.set("authorization", a);

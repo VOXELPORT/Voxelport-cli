@@ -14,6 +14,7 @@ mod setup;
 mod theme;
 mod ui;
 mod update;
+mod web;
 mod wizard;
 
 use std::path::{Path, PathBuf};
@@ -103,6 +104,8 @@ fn main() -> ExitCode {
         _ => {}
     }
     update::clean_up();
+    // The accounts service knows the terminal app by this, which is what lets its owner control it from web.voxelport.in.
+    voxelport_core::account::set_user_agent(format!("VoxelPort-Terminal/{}", env!("CARGO_PKG_VERSION")));
     let mut data = None;
     if args.first().map(String::as_str) == Some("--data") && args.len() >= 2 {
         data = Some(PathBuf::from(args.remove(1)));
