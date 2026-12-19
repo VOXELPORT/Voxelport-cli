@@ -26,7 +26,7 @@ ssh -i "$KEY" "$HOST" "cd $DIR && for f in ${FILES[*]} install.sh install.ps1 in
 # Cloudflare can serve the old file for a few seconds. Wait until every build is really live, and only then
 # publish version.txt, so no app is told about a version it would download the old file for.
 for f in "${FILES[@]}"; do
-  want="$(sha256sum "$BUILDS/$f" | cut -d' ' -f1)"
+  want="$(sha256sum "$BUILDS/$f" | cut -d' ' -f1 | tr -d '\\')"  # Git Bash prints a leading backslash for Windows paths
   for try in $(seq 1 30); do
     got="$(curl -fsSL "https://cli.voxelport.in/$f?check=$try" | sha256sum | cut -d' ' -f1)"
     [ "$want" = "$got" ] && break
