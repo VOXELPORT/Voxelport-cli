@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VoxelPort in the terminal (beta)</title>
-<meta name="description" content="Host a Minecraft server from a terminal: Linux and Windows, no port forwarding.">
+<title>The VoxelPort terminal app is closed</title>
+<meta name="description" content="The VoxelPort terminal app is closed. Use the Windows app, or the agent for a server you already run.">
 <style>
   :root { color-scheme: dark light; }
   body { font: 16px/1.6 system-ui, sans-serif; max-width: 44rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
@@ -16,49 +16,23 @@
 </style>
 </head>
 <body>
-<h1>VoxelPort in the terminal <small>(beta)</small></h1>
-<p>Create, run and share a Minecraft server from a terminal, on a PC, a VPS or a Raspberry Pi. Friends join without port forwarding.</p>
+<h1>The terminal app is closed</h1>
+<p><code>vp</code>, the VoxelPort terminal app, is no longer offered. There are no new downloads or updates.</p>
 
-<h2>Linux (x86-64 and ARM64)</h2>
-<pre><code>curl -fsSL https://cli.voxelport.in/install.sh | sh</code></pre>
+<h2>What to use instead</h2>
+<p><b>On Windows:</b> the <a href="https://voxelport.in">VoxelPort app</a> makes and runs a Minecraft server for you.</p>
+<p><b>On Linux, or for a server you already run:</b> the <a href="/agent/">VoxelPort agent</a> gives it a public address. You manage it on <a href="https://web.voxelport.in">web.voxelport.in</a>.</p>
 
-<h2>Windows (PowerShell)</h2>
-<pre><code>irm https://cli.voxelport.in/install.ps1 | iex</code></pre>
+<h2>If you already use it</h2>
+<p>Your copy still runs, but it gets no more updates or fixes, so plan to move. Your servers are ordinary folders, in <code>%APPDATA%\voxelport-tui\servers</code> on Windows and <code>~/.local/share/voxelport-tui/servers</code> on Linux. The Windows app can take one over with <b>Import Existing Server</b>.</p>
 
-<p>Then start it by typing <code>vp</code> (or <code>voxelport-tui</code>).</p>
+<h2>Removing it</h2>
+<p>Stop your server and press <code>q</code> first. Removing the program does not delete your servers.</p>
+<p>Linux:</p>
+<pre><code>cd ~/.local/bin; [ "$(readlink vp)" = voxelport-tui ] &amp;&amp; rm vp; rm voxelport-tui</code></pre>
+<p>If you installed it as root, use <code>/usr/local/bin</code> instead.</p>
+<p>Windows: delete the folder <code>%LOCALAPPDATA%\Programs\voxelport-tui</code>.</p>
 
-<h2>Updating</h2>
-<p>Run <code>vp update</code>. Or, in the app, when the top bar says a new version is out, press <code>u</code>. Either way the download is checked against its SHA-256 checksum first. The new version is used the next time VoxelPort starts. Versions before 0.4.0 update by running the install command again.</p>
-
-<h2>Keys</h2>
-<table>
-<tr><td><code>n</code></td><td>new server (type, version, name, memory, Minecraft EULA)</td></tr>
-<tr><td><code>s</code></td><td>start; press twice to stop</td></tr>
-<tr><td><code>Enter</code></td><td>type a console command</td></tr>
-<tr><td><code>d</code></td><td>sign in with Discord (needed to make a server public)</td></tr>
-<tr><td><code>p</code></td><td>make public, or private again</td></tr>
-<tr><td><code>o</code></td><td>players, settings, backups, auto-sleep, plugins and mods, files, custom address, Bedrock, memory</td></tr>
-<tr><td><code>u</code></td><td>install an update, when the top bar says one is out</td></tr>
-<tr><td><code>x</code></td><td>delete a server</td></tr>
-<tr><td><code>q</code></td><td>quit, once the server is stopped</td></tr>
-</table>
-
-<h2>Servers with no screen</h2>
-<p>Press <code>d</code>, open the shown address on your phone or PC and approve. The browser ends on a page that cannot load, at an address starting <code>http://127.0.0.1</code>. Copy that whole address, paste it into the app and press Enter.</p>
-
-<h2>Auto-sleep and backups</h2>
-<p><b>Auto-sleep:</b> a public server nobody is playing on stops by itself after a while (20 minutes unless you change it), and its address stays. When someone joins, the relay wakes it: they see a short message and join again a moment later. It only sleeps while the server is public.</p>
-<p><b>Automatic backups:</b> every 30 minutes while someone plays, and once when the server stops. The newest 5 are kept. Backups made while the server runs save the world first, so they are complete. Change both under <code>o</code>, and restore a backup from the same page.</p>
-
-<h2>Your dashboard</h2>
-<p>Once you are signed in (<code>d</code>), your running server shows on <a href="https://web.voxelport.in">web.voxelport.in</a> by itself: start, stop, restart, kick players and watch the console from your phone. Only you can use it, it is free, and nobody can type commands or see your files there. It works while VoxelPort runs.</p>
-
-<h2>Already run a server, or another game?</h2>
-<p>Use the <a href="/agent/">VoxelPort agent</a> instead: it only gives a server you already run an address, managed from <a href="https://web.voxelport.in">web.voxelport.in</a>.</p>
-
-<h2>Good to know</h2>
-<p>On Linux the app and your server keep running when you close the terminal or lose the connection: press <code>Ctrl+D</code> to leave, and type <code>vp</code> to come back. To end it, stop the server and press <code>q</code>. It does not restart by itself after a reboot. On Windows, keep the window open.</p>
-<p>This is a beta. Voice chat, the public server list and modpacks are not in the terminal app yet. For a plain black-and-white screen, set <code>NO_COLOR=1</code>.</p>
-<p><a href="https://voxelport.in">voxelport.in</a> · <a href="https://discord.gg/JAUfmey2fP">Discord</a> · <a href="/SHA256SUMS">checksums</a></p>
+<p><a href="https://voxelport.in">voxelport.in</a> · <a href="https://discord.gg/JAUfmey2fP">Discord</a></p>
 </body>
 </html>

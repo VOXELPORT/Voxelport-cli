@@ -10,9 +10,14 @@
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square)](https://discord.gg/JAUfmey2fP)
 [![License: MIT](https://img.shields.io/badge/License-MIT-5FAE3B?style=flat-square)](https://github.com/VOXELPORT/Voxelport-cli/blob/main/LICENSE)
 
-<a href="https://voxelport.in/terminal">How to use it</a> · <a href="https://voxelport.in/guides/terminal-app">Guide</a> · <a href="https://discord.gg/JAUfmey2fP">Discord</a>
+<a href="https://discord.gg/JAUfmey2fP">Discord</a>
 
 </div>
+
+> [!IMPORTANT]
+> **The terminal app is closed.** It gets no more releases, fixes or downloads. For a server you already run, use the
+> [VoxelPort agent](https://cli.voxelport.in/agent/). On Windows, the [VoxelPort app](https://voxelport.in) makes and runs a server for you.
+> What follows describes the app as it last was.
 
 A terminal app for **Linux** and **Windows**. Create, run and share a Minecraft server without leaving the terminal. It uses the same core as the desktop app: servers, backups, add-ons, accounts and the relay tunnel.
 

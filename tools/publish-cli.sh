@@ -3,6 +3,10 @@
 # Usage (Git Bash, from the repo root):  bash tools/publish-cli.sh <folder with the three builds>
 set -euo pipefail
 
+# The terminal app is closed: nothing is published any more. https://cli.voxelport.in says so.
+echo "The terminal app is closed; nothing was published." >&2
+exit 1
+
 BUILDS="${1:?usage: publish-cli.sh <folder with the three builds>}"
 HOST="${DEPLOY_HOST:-ubuntu@130.210.98.44}"
 KEY="${DEPLOY_KEY:-$HOME/.ssh/oracle-voxelport.key}"
